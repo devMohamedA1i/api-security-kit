@@ -31,8 +31,24 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request, call_next):
         if request.method in {"POST", "PUT", "PATCH"}:
-            length = request.headers.get("content-length")
-            if length and int(length) > self.settings.max_body_bytes:
+            raw_length = request.headers.get("content-length")
+            if raw_length is not None:
+                try:
+                    declared = int(raw_length)
+                except ValueError:
+                    return JSONResponse(
+                        status_code=400, content={"detail": "invalid content-length header"}
+                    )
+                if declared < 0:
+                    return JSONResponse(
+                        status_code=400, content={"detail": "invalid content-length header"}
+                    )
+                if declared > self.settings.max_body_bytes:
+                    return JSONResponse(
+                        status_code=413, content={"detail": "request body too large"}
+                    )
+            body = await request.body()
+            if len(body) > self.settings.max_body_bytes:
                 return JSONResponse(status_code=413, content={"detail": "request body too large"})
         response = await call_next(request)
         headers = dict(SECURITY_HEADERS)
@@ -73,7 +89,7 @@ def create_app(settings=None):
     @app.get("/protected")
     async def protected(request: Request):
         auth = request.headers.get("authorization", "")
-        if not auth.lower().startswith("bearer "):
+        if not auth.lower().startswith("bearer ") or not auth[7:].strip():
             return JSONResponse(status_code=401, content={"detail": "bearer token required"})
         return {"authenticated": True}
 
